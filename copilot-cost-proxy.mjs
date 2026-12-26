@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 
-const USD_PER_CREDIT = 0.01;
 const COST_EVENTS = ["session.usage_checkpoint", "session.shutdown"];
 const TRACKED_METHODS = ["session/load", "session/resume", "session/prompt"];
 
@@ -40,8 +39,10 @@ function readCost(sessionId) {
     const { lines, offset } = readNewLines(sessionFile(sessionId, "events.jsonl"), log.offset);
     log.offset = offset;
     for (const line of lines.filter((l) => l.includes("totalNanoAiu"))) {
-      const { type, data } = JSON.parse(line);
-      if (COST_EVENTS.includes(type)) log.credits = data.totalNanoAiu / 1e9;
+      try {
+        const { type, data } = JSON.parse(line);
+        if (COST_EVENTS.includes(type) && typeof data?.totalNanoAiu === "number") log.credits = data.totalNanoAiu / 1e9;
+      } catch { /* ignore malformed JSON */ }
     }
   } catch { /* cost is optional */ }
   return log.credits === null ? undefined : { amount: log.credits, currency: "credits" };
@@ -74,8 +75,10 @@ async function sendCostUntilSettled(sessionId) {
 }
 
 function handleClientLine(line) {
-  const { id, method, params } = JSON.parse(line);
-  if (TRACKED_METHODS.includes(method)) trackedRequests.set(id, params.sessionId);
+  try {
+    const { id, method, params } = JSON.parse(line);
+    if (TRACKED_METHODS.includes(method)) trackedRequests.set(id, params.sessionId);
+  } catch { /* ignore malformed JSON */ }
   agent.stdin.write(line + "\n");
 }
 
