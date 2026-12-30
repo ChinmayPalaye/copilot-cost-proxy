@@ -63,6 +63,29 @@ function sendUsage(sessionId, cost) {
   send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
 }
 
+function readTitle(sessionId) {
+  try {
+    const yaml = readFileSync(sessionFile(sessionId, "workspace.yaml"), "utf8");
+    const match = yaml.match(/^name:\s*(.*(?:\r?\n[ \t]+.*)*)/m);
+    if (!match) return;
+    let title = match[1].replace(/^[|>][+-]?\d*/, "").replace(/\s+/g, " ").trim();
+    if (title.startsWith('"')) {
+      try { title = JSON.parse(title); } catch { title = title.slice(1, -1); }
+    } else if (title.startsWith("'")) {
+      title = title.slice(1, -1).replaceAll("''", "'");
+    }
+    title = title.replace(/\s+/g, " ").trim();
+    return title.length > 80 ? title.slice(0, 77) + "..." : title;
+  } catch { /* title is optional */ }
+}
+
+function sendTitle(sessionId) {
+  const title = readTitle(sessionId);
+  if (!title) return;
+  const update = { sessionUpdate: "session_info_update", title };
+  send({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+}
+
 // Copilot may write the final total shortly after it replies
 async function sendCostUntilSettled(sessionId) {
   let lastAmount = null;
@@ -72,6 +95,7 @@ async function sendCostUntilSettled(sessionId) {
     lastAmount = cost?.amount;
     await sleep(200);
   }
+  sendTitle(sessionId);
 }
 
 function handleClientLine(line) {
@@ -87,13 +111,14 @@ function handleAgentLine(line) {
   try { message = JSON.parse(line); } catch { return process.stdout.write(line + "\n"); }
 
   const { id, method, params } = message;
-  if (method === "session/update" && params.update.sessionUpdate === "usage_update") {
+  if (method === "session/update" && params?.update?.sessionUpdate === "usage_update") {
     saveContext(params.sessionId, params.update);
     params.update.cost = readCost(params.sessionId) ?? params.update.cost;
   }
   send(message);
 
   if (!method && trackedRequests.has(id)) {
+    sendTitle(trackedRequests.get(id));
     sendCostUntilSettled(trackedRequests.get(id));
     trackedRequests.delete(id);
   }
